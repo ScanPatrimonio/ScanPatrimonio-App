@@ -1,0 +1,259 @@
+
+"use client";
+
+import * as React from "react";
+import type { Asset } from "@/types";
+import { useVirtualizer } from '@tanstack/react-virtual';
+
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { FileSpreadsheet, FileCode, FileDigit, X, Search, PlusCircle, Trash2, Loader2 } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { exportToPDF, exportToXLSX, exportToCSV, exportToTXT, exportToDOCX } from "@/lib/export-helpers";
+import { DeleteConfirmationDialog } from "./delete-confirmation-dialog";
+import { AssetListItem } from "./asset-list-item";
+
+
+interface FilteredAssetsDialogProps {
+  isOpen: boolean;
+  onOpenChange: (isOpen: boolean) => void;
+  title: string;
+  assets: Asset[];
+  onAssetSelect: (asset: Asset) => void;
+  onAssetDelete: (assetId: string) => void;
+  onRegisterUntagged: () => void;
+}
+
+
+export function FilteredAssetsDialog({ isOpen, onOpenChange, title, assets, onAssetSelect, onAssetDelete, onRegisterUntagged }: FilteredAssetsDialogProps) {
+  const { toast } = useToast();
+  const isMobile = useIsMobile();
+  const [searchTerm, setSearchTerm] = React.useState("");
+  const [assetToDelete, setAssetToDelete] = React.useState<Asset | null>(null);
+
+  const parentRef = React.useRef<HTMLDivElement>(null);
+
+  const filteredBySearch = React.useMemo(() => {
+    if (!searchTerm) {
+      return assets;
+    }
+    const lowerCaseSearchTerm = searchTerm.toLowerCase();
+    return assets.filter(asset =>
+      (asset.patrimonio || "").toLowerCase().includes(lowerCaseSearchTerm) ||
+      (asset.descricao || "").toLowerCase().includes(lowerCaseSearchTerm) ||
+      (asset.localizacao || "").toLowerCase().includes(lowerCaseSearchTerm)
+    );
+  }, [assets, searchTerm]);
+
+  const rowVirtualizer = useVirtualizer({
+    count: filteredBySearch.length,
+    getScrollElement: () => parentRef.current,
+    estimateSize: () => (isMobile ? 150 : 64),
+    overscan: 10,
+  });
+
+  React.useEffect(() => {
+    if (!isOpen) {
+        setSearchTerm("");
+    }
+  }, [isOpen]);
+
+  
+  const confirmDelete = () => {
+    if (assetToDelete) {
+        onAssetDelete(assetToDelete.id);
+        toast({
+            title: "Patrimônio Excluído",
+            description: `O item "${assetToDelete.descricao}" foi removido.`
+        });
+        setAssetToDelete(null);
+    }
+  };
+
+  const handleExport = (exportType: "pdf" | "xlsx" | "csv" | "txt" | "docx") => {
+    if (filteredBySearch.length === 0) {
+      toast({
+          variant: "destructive",
+          title: "Nenhum dado para exportar",
+      });
+      return;
+    }
+
+    const isMobileDevice = /iPad|iPhone|iPod|Android/i.test(navigator.userAgent);
+
+    if (exportType === 'pdf') {
+        exportToPDF(filteredBySearch, isMobileDevice ? 'download' : 'preview');
+    } else {
+        const exportFunc = {
+            xlsx: exportToXLSX,
+            csv: exportToCSV,
+            txt: exportToTXT,
+            docx: exportToDOCX,
+        };
+        exportFunc[exportType as 'xlsx' | 'csv' | 'txt' | 'docx'](filteredBySearch);
+    }
+
+    toast({
+        title: "Relatório Gerado com Sucesso!",
+        description: `Seu arquivo ${exportType.toUpperCase()} está pronto para download.`
+    });
+  };
+
+  const exportButtons = [
+    { type: 'pdf', icon: FileDigit, label: 'PDF' },
+    { type: 'xlsx', icon: FileSpreadsheet, label: 'XLSX' },
+    { type: 'docx', icon: FileCode, label: 'DOCX' },
+  ] as const;
+  
+  const renderContent = () => {
+    if (assets.length === 0) {
+       return <div className="h-24 text-center p-4 flex items-center justify-center text-muted-foreground">Nenhum bem encontrado para este filtro.</div>;
+    }
+    if (filteredBySearch.length === 0 && searchTerm) {
+        return <div className="h-24 text-center p-4 flex items-center justify-center text-muted-foreground">Nenhum bem encontrado para "{searchTerm}".</div>;
+    }
+
+    const virtualItems = rowVirtualizer.getVirtualItems();
+    const showDeleteAction = title === "Bens sem Plaqueta";
+    
+    if (isMobile) {
+      return (
+        <div className="h-full" style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: '100%', position: 'relative' }}>
+          {virtualItems.map((virtualItem) => {
+            const asset = filteredBySearch[virtualItem.index];
+            return (
+              <div
+                key={virtualItem.key}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  transform: `translateY(${virtualItem.start}px)`,
+                  padding: '4px',
+                }}
+              >
+                <AssetListItem 
+                  asset={asset} 
+                  onSelectAsset={onAssetSelect}
+                  onDelete={showDeleteAction ? setAssetToDelete : undefined}
+                  isMobile={true} 
+                />
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+        <Table>
+            <TableHeader className="sticky top-0 bg-background z-10">
+                <TableRow>
+                <TableHead className="w-[150px]">Patrimônio</TableHead>
+                <TableHead className="max-w-[300px]">Descrição</TableHead>
+                <TableHead className="w-[180px]">Organograma</TableHead>
+                <TableHead className="w-[180px]">Localização</TableHead>
+                <TableHead className="w-[120px]">Situação</TableHead>
+                <TableHead className="w-[140px] text-right">Ações</TableHead>
+                </TableRow>
+            </TableHeader>
+            <TableBody style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: 'relative' }}>
+                {virtualItems.map((virtualItem) => {
+                const asset = filteredBySearch[virtualItem.index];
+                return (
+                    <TableRow
+                        key={virtualItem.key}
+                        style={{
+                            position: 'absolute',
+                            top: 0,
+                            left: 0,
+                            width: '100%',
+                            height: `${virtualItem.size}px`,
+                            transform: `translateY(${virtualItem.start}px)`,
+                        }}
+                        onClick={() => onAssetSelect(asset)}
+                        role="button"
+                        tabIndex={-1}
+                        className="cursor-pointer"
+                    >
+                    <AssetListItem 
+                        asset={asset} 
+                        onSelectAsset={onAssetSelect} 
+                        onDelete={showDeleteAction ? setAssetToDelete : undefined}
+                        isMobile={false} 
+                    />
+                    </TableRow>
+                );
+                })}
+            </TableBody>
+        </Table>
+    );
+  };
+
+  return (
+      <>
+        <Dialog open={isOpen} onOpenChange={onOpenChange}>
+            <DialogContent className="max-w-4xl h-[90vh] flex flex-col p-0">
+                <DialogHeader className="p-4 sm:p-6 pb-2">
+                    <DialogTitle>{title}</DialogTitle>
+                    <DialogDescription>
+                    Lista de bens correspondentes. Encontrados {filteredBySearch.length} itens.
+                    </DialogDescription>
+                </DialogHeader>
+
+                <div className="px-4 sm:px-6 pb-4 flex flex-wrap items-center gap-4 border-b">
+                    <div className="relative flex-grow">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                            placeholder="Filtrar por patrimônio, descrição, localização..."
+                            className="pl-10 pr-10 w-full"
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                        />
+                        {searchTerm && (
+                            <Button variant="ghost" size="icon" onClick={() => setSearchTerm("")} className="absolute right-1 top-1/2 -translate-y-1/2 h-8 w-8" aria-label="Limpar filtro">
+                                <X className="h-4 w-4 text-muted-foreground" />
+                            </Button>
+                        )}
+                    </div>
+                    {title === "Bens sem Plaqueta" && (
+                        <Button onClick={onRegisterUntagged} className="shrink-0">
+                            <PlusCircle className="mr-2 h-4 w-4" />
+                            Registrar Patrimônio
+                        </Button>
+                    )}
+                </div>
+
+                <div ref={parentRef} className="flex-1 min-h-0 overflow-y-auto">
+                   {renderContent()}
+                </div>
+
+                <DialogFooter className="flex-wrap justify-between sm:justify-between gap-2 p-4 sm:p-6 pt-4 border-t">
+                    <div className="flex flex-wrap gap-2">
+                        {exportButtons.map(({ type, icon: Icon, label }) => (
+                            <Button key={type} variant="outline" size="sm" onClick={() => handleExport(type as "pdf" | "xlsx" | "docx")} title={`Exportar como ${label}`} disabled={filteredBySearch.length === 0}>
+                                <Icon className="mr-2 h-4 w-4" /> {label}
+                            </Button>
+                        ))}
+                    </div>
+                    <Button variant="outline" onClick={() => onOpenChange(false)}>
+                        <X className="mr-2 h-4 w-4"/> Fechar
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
+
+        <DeleteConfirmationDialog
+            isOpen={!!assetToDelete}
+            onOpenChange={() => setAssetToDelete(null)}
+            onConfirm={confirmDelete}
+            assetDescription={assetToDelete?.descricao || ''}
+            assetPatrimonio={assetToDelete?.patrimonio}
+        />
+      </>
+  );
+}
